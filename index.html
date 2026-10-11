@@ -11,6 +11,12 @@
     <style>
         * { -webkit-tap-highlight-color: transparent; }
         body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+        button, input, select, label { touch-action: manipulation; }
+        button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible {
+          outline: 3px solid rgb(16 185 129 / 0.35);
+          outline-offset: 2px;
+        }
+        .tap-target { min-width: 44px; min-height: 44px; }
         .no-scrollbar::-webkit-scrollbar { display: none; }
         .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
     </style>
@@ -19,7 +25,7 @@
     <div id="root"></div>
 
     <script type="text/babel">
-const { useState, useEffect, useMemo, useRef, useCallback } = React;
+const { useState, useEffect, useMemo, useRef, useCallback, useId } = React;
 
 // --- Constants ---
 
@@ -105,25 +111,58 @@ function safeSet(key, value) {
 
 // --- Modal ---
 
-function Modal({ children, onClose, title }) {
+function Modal({ children, onClose, title, resetKey = title, initialFocusRef }) {
   const overlayRef = useRef(null);
+  const contentRef = useRef(null);
+  const headingRef = useRef(null);
+  const closeRef = useRef(null);
+  const previousFocusRef = useRef(null);
+  const titleId = useId();
+
   useEffect(() => {
     const handler = (e) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, [onClose]);
 
+  useEffect(() => {
+    previousFocusRef.current = document.activeElement;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      const previousFocus = previousFocusRef.current;
+      if (previousFocus && document.contains(previousFocus)) {
+        requestAnimationFrame(() => previousFocus.focus({ preventScroll: true }));
+      }
+    };
+  }, []);
+
+  // Elke nieuwe stap in een modal begint zichtbaar bovenaan, met de focus op
+  // het belangrijkste element van die stap.
+  useEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+    const frame = requestAnimationFrame(() => {
+      const focusTarget = initialFocusRef?.current || headingRef.current || closeRef.current;
+      if (focusTarget) focusTarget.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [resetKey, initialFocusRef]);
+
   return (
-    <div ref={overlayRef} className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center z-50"
+    <div ref={overlayRef} role="dialog" aria-modal="true" aria-labelledby={title ? titleId : undefined}
+      className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center z-50"
       onClick={(e) => { if (e.target === overlayRef.current) onClose(); }}>
       <div className="bg-white rounded-t-2xl sm:rounded-2xl w-full sm:max-w-lg max-h-[85vh] flex flex-col overflow-hidden">
         {title && (
           <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
-            <h3 className="font-bold text-base">{title}</h3>
-            <button onClick={onClose} className="w-8 h-8 flex items-center justify-center rounded-full bg-slate-100 text-slate-500 text-sm">✕</button>
+            <h3 ref={headingRef} id={titleId} tabIndex="-1" className="font-bold text-base outline-none">{title}</h3>
+            <button ref={closeRef} type="button" onClick={onClose} aria-label="Sluiten"
+              className="tap-target flex items-center justify-center rounded-full bg-slate-100 text-slate-500 text-sm">✕</button>
           </div>
         )}
-        <div className="flex-1 overflow-auto p-4">
+        <div ref={contentRef} className="flex-1 overflow-auto overscroll-contain p-4">
           {children}
         </div>
       </div>
@@ -137,12 +176,14 @@ function ShoppingListTab({ list, setList, onComplete, recipes, regulars }) {
   const [newItem, setNewItem] = useState('');
   const [showAddRecipe, setShowAddRecipe] = useState(false);
   const [showAddRegular, setShowAddRegular] = useState(false);
+  const newItemRef = useRef(null);
 
   function addItem() {
     const text = newItem.trim();
     if (!text) return;
     setList(prev => [...prev, { id: genId(), name: text, amount: '', unit: '', checked: false, source: 'manual' }]);
     setNewItem('');
+    requestAnimationFrame(() => newItemRef.current?.focus({ preventScroll: true }));
   }
 
   function toggleItem(id) {
@@ -194,22 +235,22 @@ function ShoppingListTab({ list, setList, onComplete, recipes, regulars }) {
     <div className="pb-4">
       {/* Quick add */}
       <div className="flex gap-2 mb-3">
-        <input type="text" value={newItem} onChange={(e) => setNewItem(e.target.value)}
+        <input ref={newItemRef} type="text" value={newItem} onChange={(e) => setNewItem(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && addItem()}
           placeholder="Voeg product toe..."
-          className="flex-1 px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-sm" />
-        <button onClick={addItem}
-          className="w-11 h-11 flex items-center justify-center bg-emerald-600 text-white rounded-xl font-bold text-lg shrink-0">+</button>
+          className="min-h-11 flex-1 px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-sm" />
+        <button type="button" onClick={addItem} aria-label="Product toevoegen"
+          className="tap-target flex items-center justify-center bg-emerald-600 text-white rounded-xl font-bold text-lg shrink-0">+</button>
       </div>
 
       {/* Quick add buttons */}
       <div className="flex gap-2 mb-4">
-        <button onClick={() => setShowAddRecipe(true)}
-          className="flex-1 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-600 active:bg-slate-50">
+        <button type="button" onClick={() => setShowAddRecipe(true)}
+          className="tap-target flex-1 px-3 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-600 active:bg-slate-50">
           + Uit recept
         </button>
-        <button onClick={() => setShowAddRegular(true)}
-          className="flex-1 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-600 active:bg-slate-50">
+        <button type="button" onClick={() => setShowAddRegular(true)}
+          className="tap-target flex-1 px-3 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-600 active:bg-slate-50">
           + Vaste boodschappen
         </button>
       </div>
@@ -229,17 +270,19 @@ function ShoppingListTab({ list, setList, onComplete, recipes, regulars }) {
               <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide px-1 mb-1">{group.category}</div>
               <div className="space-y-1">
                 {group.items.map(item => (
-                  <div key={item.id} className="flex items-center gap-2 px-3 py-2 bg-white border border-slate-200 rounded-xl">
-                    <input type="checkbox" checked={false} onChange={() => toggleItem(item.id)}
-                      className="w-5 h-5 rounded shrink-0 cursor-pointer accent-emerald-600" />
-                    <div className="flex-1 min-w-0">
-                      <span className="text-sm">{item.name}</span>
-                      {(item.amount || item.unit) && (
-                        <span className="text-xs text-slate-400 ml-1">{item.amount}{item.unit ? ` ${item.unit}` : ''}</span>
-                      )}
-                    </div>
-                    <button onClick={() => removeItem(item.id)}
-                      className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-300 active:text-red-500 text-xs shrink-0">✕</button>
+                  <div key={item.id} className="flex items-center bg-white border border-slate-200 rounded-xl overflow-hidden">
+                    <label className="flex flex-1 min-w-0 items-center gap-2 px-3 py-2 cursor-pointer min-h-12">
+                      <input type="checkbox" checked={false} onChange={() => toggleItem(item.id)}
+                        className="w-5 h-5 rounded shrink-0 cursor-pointer accent-emerald-600" />
+                      <span className="flex-1 min-w-0">
+                        <span className="text-sm">{item.name}</span>
+                        {(item.amount || item.unit) && (
+                          <span className="text-xs text-slate-400 ml-1">{item.amount}{item.unit ? ` ${item.unit}` : ''}</span>
+                        )}
+                      </span>
+                    </label>
+                    <button type="button" onClick={() => removeItem(item.id)} aria-label={`${item.name} verwijderen`}
+                      className="tap-target flex items-center justify-center text-slate-300 active:text-red-500 text-xs shrink-0">✕</button>
                   </div>
                 ))}
               </div>
@@ -251,18 +294,21 @@ function ShoppingListTab({ list, setList, onComplete, recipes, regulars }) {
             <div className="mt-4">
               <div className="flex items-center justify-between px-1 mb-1">
                 <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">Afgevinkt ({checked.length})</div>
-                <button onClick={clearChecked} className="text-[11px] text-emerald-600 font-semibold">Verwijder afgevinkte</button>
+                <button type="button" onClick={clearChecked}
+                  className="tap-target px-2 text-[11px] text-emerald-600 font-semibold">Verwijder afgevinkte</button>
               </div>
               <div className="space-y-1">
                 {checked.map(item => (
-                  <div key={item.id} className="flex items-center gap-2 px-3 py-2 bg-slate-50 border border-slate-100 rounded-xl">
-                    <input type="checkbox" checked={true} onChange={() => toggleItem(item.id)}
-                      className="w-5 h-5 rounded shrink-0 cursor-pointer accent-emerald-600" />
-                    <span className="flex-1 text-sm line-through text-slate-400">{item.name}
-                      {(item.amount || item.unit) && (
-                        <span className="text-xs ml-1">{item.amount}{item.unit ? ` ${item.unit}` : ''}</span>
-                      )}
-                    </span>
+                  <div key={item.id} className="bg-slate-50 border border-slate-100 rounded-xl overflow-hidden">
+                    <label className="flex items-center gap-2 px-3 py-2 cursor-pointer min-h-12">
+                      <input type="checkbox" checked={true} onChange={() => toggleItem(item.id)}
+                        className="w-5 h-5 rounded shrink-0 cursor-pointer accent-emerald-600" />
+                      <span className="flex-1 text-sm line-through text-slate-400">{item.name}
+                        {(item.amount || item.unit) && (
+                          <span className="text-xs ml-1">{item.amount}{item.unit ? ` ${item.unit}` : ''}</span>
+                        )}
+                      </span>
+                    </label>
                   </div>
                 ))}
               </div>
@@ -272,7 +318,8 @@ function ShoppingListTab({ list, setList, onComplete, recipes, regulars }) {
           {/* Bottom actions */}
           {list.length > 0 && (
             <div className="mt-4 flex justify-center">
-              <button onClick={clearAll} className="text-xs text-red-400 font-semibold">Hele lijst wissen</button>
+              <button type="button" onClick={clearAll}
+                className="tap-target px-3 text-xs text-red-400 font-semibold">Hele lijst wissen</button>
             </div>
           )}
         </>
@@ -351,7 +398,7 @@ function AddFromRecipeModal({ recipes, onAdd, onClose }) {
         ) : (
           <div className="space-y-2">
             {recipes.map(recipe => (
-              <button key={recipe.id} onClick={() => selectRecipe(recipe)}
+              <button key={recipe.id} type="button" onClick={() => selectRecipe(recipe)}
                 className="w-full text-left px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl active:bg-slate-100">
                 <div className="font-semibold text-sm">{recipe.name}</div>
                 <div className="text-xs text-slate-500">{recipe.ingredients.length} ingrediënten</div>
@@ -364,15 +411,15 @@ function AddFromRecipeModal({ recipes, onAdd, onClose }) {
   }
 
   return (
-    <Modal title={selectedRecipe.name} onClose={onClose}>
+    <Modal title={selectedRecipe.name} resetKey={`recipe-${selectedRecipe.id}`} onClose={onClose}>
       <div className="mb-4">
         <label className="text-xs font-semibold text-slate-500 block mb-1">Aantal personen</label>
         <div className="flex items-center gap-3">
-          <button onClick={() => setPersons(p => Math.max(1, p - 1))}
-            className="w-10 h-10 flex items-center justify-center bg-slate-100 rounded-xl font-bold text-lg">-</button>
+          <button type="button" onClick={() => setPersons(p => Math.max(1, p - 1))} aria-label="Eén persoon minder"
+            className="tap-target flex items-center justify-center bg-slate-100 rounded-xl font-bold text-lg">-</button>
           <span className="text-2xl font-bold w-12 text-center">{persons}</span>
-          <button onClick={() => setPersons(p => p + 1)}
-            className="w-10 h-10 flex items-center justify-center bg-slate-100 rounded-xl font-bold text-lg">+</button>
+          <button type="button" onClick={() => setPersons(p => p + 1)} aria-label="Eén persoon meer"
+            className="tap-target flex items-center justify-center bg-slate-100 rounded-xl font-bold text-lg">+</button>
         </div>
       </div>
 
@@ -381,7 +428,7 @@ function AddFromRecipeModal({ recipes, onAdd, onClose }) {
         {selectedRecipe.ingredients.map((ing, i) => {
           const amount = ing.perPerson ? Math.ceil(ing.amount * persons * 10) / 10 : ing.amount;
           return (
-            <div key={i} className={`flex items-center gap-2 px-3 py-2 rounded-xl border ${ingredientSelection[i] ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-100'}`}>
+            <label key={i} className={`flex items-center gap-2 px-3 py-2 rounded-xl border cursor-pointer min-h-12 ${ingredientSelection[i] ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-100'}`}>
               <input type="checkbox" checked={!!ingredientSelection[i]} onChange={() => toggleIngredient(i)}
                 className="w-5 h-5 rounded shrink-0 cursor-pointer accent-emerald-600" />
               <span className={`flex-1 text-sm ${!ingredientSelection[i] ? 'line-through text-slate-400' : ''}`}>
@@ -390,16 +437,16 @@ function AddFromRecipeModal({ recipes, onAdd, onClose }) {
               <span className="text-xs text-slate-400 shrink-0">
                 {amount}{ing.unit ? ` ${ing.unit}` : ''}
               </span>
-            </div>
+            </label>
           );
         })}
       </div>
 
       <div className="flex gap-2">
-        <button onClick={() => setSelectedRecipe(null)}
-          className="px-4 py-2.5 bg-slate-100 rounded-xl font-semibold text-sm">Terug</button>
-        <button onClick={addToList}
-          className="flex-1 px-4 py-2.5 bg-emerald-600 text-white rounded-xl font-semibold text-sm">
+        <button type="button" onClick={() => setSelectedRecipe(null)}
+          className="tap-target px-4 bg-slate-100 rounded-xl font-semibold text-sm">Terug</button>
+        <button type="button" onClick={addToList} disabled={!Object.values(ingredientSelection).some(Boolean)}
+          className="tap-target flex-1 px-4 bg-emerald-600 text-white rounded-xl font-semibold text-sm disabled:opacity-40 disabled:cursor-not-allowed">
           Voeg {Object.values(ingredientSelection).filter(Boolean).length} items toe
         </button>
       </div>
@@ -457,7 +504,7 @@ function AddRegularsModal({ regulars, currentList, onAdd, onClose }) {
               const daysSinceLast = r.lastAdded ? Math.floor((now - new Date(r.lastAdded).getTime()) / (1000 * 60 * 60 * 24)) : null;
               const isDue = daysSinceLast === null || daysSinceLast >= (FREQUENCY_DAYS[r.frequency] || 7);
               return (
-                <div key={r.id} className={`flex items-center gap-2 px-3 py-2 rounded-xl border ${selection[r.id] ? 'bg-emerald-50 border-emerald-200' : 'bg-white border-slate-200'}`}>
+                <label key={r.id} className={`flex items-center gap-2 px-3 py-2 rounded-xl border cursor-pointer min-h-12 ${selection[r.id] ? 'bg-emerald-50 border-emerald-200' : 'bg-white border-slate-200'}`}>
                   <input type="checkbox" checked={!!selection[r.id]} onChange={() => toggle(r.id)}
                     className="w-5 h-5 rounded shrink-0 cursor-pointer accent-emerald-600" />
                   <div className="flex-1 min-w-0">
@@ -467,12 +514,12 @@ function AddRegularsModal({ regulars, currentList, onAdd, onClose }) {
                       {isDue && <span className="ml-1 text-emerald-600 font-semibold">· Tijd voor nieuw!</span>}
                     </div>
                   </div>
-                </div>
+                </label>
               );
             })}
           </div>
-          <button onClick={addSelected}
-            className="w-full px-4 py-2.5 bg-emerald-600 text-white rounded-xl font-semibold text-sm">
+          <button type="button" onClick={addSelected} disabled={selectedCount === 0}
+            className="tap-target w-full px-4 bg-emerald-600 text-white rounded-xl font-semibold text-sm disabled:opacity-40 disabled:cursor-not-allowed">
             Voeg {selectedCount} items toe
           </button>
         </>
@@ -509,7 +556,7 @@ function RecipesTab({ recipes, setRecipes }) {
 
   return (
     <div className="pb-4">
-      <button onClick={() => { setEditingRecipe(null); setShowForm(true); }}
+      <button type="button" onClick={() => { setEditingRecipe(null); setShowForm(true); }}
         className="w-full px-4 py-3 bg-emerald-600 text-white rounded-xl font-semibold text-sm mb-4">
         + Nieuw recept
       </button>
@@ -529,10 +576,10 @@ function RecipesTab({ recipes, setRecipes }) {
                   <div className="font-semibold text-sm">{recipe.name}</div>
                   <div className="text-xs text-slate-400">{recipe.ingredients.length} ingrediënten</div>
                 </div>
-                <button onClick={() => editRecipe(recipe)}
-                  className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 active:bg-slate-100 text-xs">✏️</button>
-                <button onClick={() => deleteRecipe(recipe.id)}
-                  className="w-8 h-8 flex items-center justify-center rounded-lg text-red-400 active:bg-slate-100 text-xs">🗑️</button>
+                <button type="button" onClick={() => editRecipe(recipe)} aria-label={`${recipe.name} bewerken`}
+                  className="tap-target flex items-center justify-center rounded-lg text-slate-400 active:bg-slate-100 text-xs">✏️</button>
+                <button type="button" onClick={() => deleteRecipe(recipe.id)} aria-label={`${recipe.name} verwijderen`}
+                  className="tap-target flex items-center justify-center rounded-lg text-red-400 active:bg-slate-100 text-xs">🗑️</button>
               </div>
               <div className="px-4 pb-3 flex flex-wrap gap-1">
                 {recipe.ingredients.map((ing, i) => (
@@ -561,6 +608,9 @@ function RecipesTab({ recipes, setRecipes }) {
 
 function RecipeFormModal({ recipe, onSave, onClose }) {
   const [name, setName] = useState(recipe?.name || '');
+  const nameInputRef = useRef(null);
+  const ingredientInputRefs = useRef(new Map());
+  const shouldFocusNewIngredient = useRef(false);
   const [ingredients, setIngredients] = useState(
     recipe?.ingredients?.length
       ? recipe.ingredients.map(ing => ({ ...ing, _id: genId() }))
@@ -568,8 +618,20 @@ function RecipeFormModal({ recipe, onSave, onClose }) {
   );
 
   function addIngredient() {
+    shouldFocusNewIngredient.current = true;
     setIngredients(prev => [...prev, { _id: genId(), name: '', amount: '', unit: 'stuks', perPerson: true, category: 'Overig' }]);
   }
+
+  useEffect(() => {
+    if (!shouldFocusNewIngredient.current) return;
+    shouldFocusNewIngredient.current = false;
+    const lastIngredient = ingredients[ingredients.length - 1];
+    const input = ingredientInputRefs.current.get(lastIngredient?._id);
+    if (input) {
+      input.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      input.focus({ preventScroll: true });
+    }
+  }, [ingredients]);
 
   function updateIngredient(index, field, value) {
     setIngredients(prev => prev.map((ing, i) => i === index ? { ...ing, [field]: value } : ing));
@@ -595,12 +657,12 @@ function RecipeFormModal({ recipe, onSave, onClose }) {
   }
 
   return (
-    <Modal title={recipe ? 'Recept bewerken' : 'Nieuw recept'} onClose={onClose}>
+    <Modal title={recipe ? 'Recept bewerken' : 'Nieuw recept'} initialFocusRef={nameInputRef} onClose={onClose}>
       <div className="mb-4">
         <label className="text-xs font-semibold text-slate-500 block mb-1">Naam</label>
-        <input type="text" value={name} onChange={(e) => setName(e.target.value)}
+        <input ref={nameInputRef} type="text" value={name} onChange={(e) => setName(e.target.value)}
           placeholder="bijv. Pasta met tomatensaus"
-          className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm" />
+          className="min-h-11 w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm" />
       </div>
 
       <div className="mb-3">
@@ -609,27 +671,31 @@ function RecipeFormModal({ recipe, onSave, onClose }) {
           {ingredients.map((ing, i) => (
             <div key={ing._id} className="bg-slate-50 border border-slate-200 rounded-xl p-3">
               <div className="flex gap-2 mb-2">
-                <input type="text" value={ing.name} onChange={(e) => updateIngredient(i, 'name', e.target.value)}
+                <input ref={(node) => {
+                    if (node) ingredientInputRefs.current.set(ing._id, node);
+                    else ingredientInputRefs.current.delete(ing._id);
+                  }}
+                  type="text" value={ing.name} onChange={(e) => updateIngredient(i, 'name', e.target.value)}
                   placeholder="Product"
-                  className="flex-1 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-sm" />
-                <button onClick={() => removeIngredient(i)}
-                  className="w-8 h-8 flex items-center justify-center rounded-lg text-red-400 active:bg-slate-200 text-xs shrink-0">✕</button>
+                  className="min-h-11 flex-1 px-2.5 bg-white border border-slate-200 rounded-lg text-sm" />
+                <button type="button" onClick={() => removeIngredient(i)} aria-label={`Ingrediënt ${i + 1} verwijderen`}
+                  className="tap-target flex items-center justify-center rounded-lg text-red-400 active:bg-slate-200 text-xs shrink-0">✕</button>
               </div>
               <div className="flex gap-2 mb-2">
                 <input type="number" value={ing.amount} onChange={(e) => updateIngredient(i, 'amount', e.target.value)}
                   placeholder="Aantal" step="0.1" min="0"
-                  className="w-20 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-sm" />
+                  className="min-h-11 w-20 px-2.5 bg-white border border-slate-200 rounded-lg text-sm" />
                 <select value={ing.unit} onChange={(e) => updateIngredient(i, 'unit', e.target.value)}
-                  className="flex-1 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-sm">
+                  className="min-h-11 flex-1 px-2.5 bg-white border border-slate-200 rounded-lg text-sm">
                   {UNIT_OPTIONS.map(u => <option key={u} value={u}>{u || '(geen eenheid)'}</option>)}
                 </select>
               </div>
               <div className="flex gap-2 items-center">
                 <select value={ing.category} onChange={(e) => updateIngredient(i, 'category', e.target.value)}
-                  className="flex-1 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-sm">
+                  className="min-h-11 flex-1 px-2.5 bg-white border border-slate-200 rounded-lg text-sm">
                   {CATEGORY_OPTIONS.map(c => <option key={c} value={c}>{c}</option>)}
                 </select>
-                <label className="flex items-center gap-1.5 text-xs text-slate-500 shrink-0 cursor-pointer">
+                <label className="min-h-11 px-1 flex items-center gap-1.5 text-xs text-slate-500 shrink-0 cursor-pointer">
                   <input type="checkbox" checked={ing.perPerson} onChange={(e) => updateIngredient(i, 'perPerson', e.target.checked)}
                     className="accent-emerald-600" />
                   per persoon
@@ -638,14 +704,14 @@ function RecipeFormModal({ recipe, onSave, onClose }) {
             </div>
           ))}
         </div>
-        <button onClick={addIngredient}
-          className="w-full mt-2 px-3 py-2 border border-dashed border-slate-300 rounded-xl text-xs font-semibold text-slate-500 active:bg-slate-50">
+        <button type="button" onClick={addIngredient}
+          className="tap-target w-full mt-2 px-3 border border-dashed border-slate-300 rounded-xl text-xs font-semibold text-slate-500 active:bg-slate-50">
           + Ingrediënt toevoegen
         </button>
       </div>
 
-      <button onClick={handleSave}
-        className="w-full px-4 py-2.5 bg-emerald-600 text-white rounded-xl font-semibold text-sm">
+      <button type="button" onClick={handleSave}
+        className="tap-target w-full px-4 bg-emerald-600 text-white rounded-xl font-semibold text-sm">
         Opslaan
       </button>
     </Modal>
@@ -730,12 +796,12 @@ function RegularsTab({ regulars, setRegulars, history, dismissedSuggestions, set
                   </div>
                 </div>
                 <div className="flex gap-2">
-                  <button onClick={() => acceptSuggestion(item)}
-                    className="flex-1 px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-semibold">
+                  <button type="button" onClick={() => acceptSuggestion(item)}
+                    className="tap-target flex-1 px-3 bg-emerald-600 text-white rounded-lg text-xs font-semibold">
                     Toevoegen als {item.pattern.label}
                   </button>
-                  <button onClick={() => dismissSuggestion(item.name)}
-                    className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-500">
+                  <button type="button" onClick={() => dismissSuggestion(item.name)}
+                    className="tap-target px-3 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-500">
                     Nee
                   </button>
                 </div>
@@ -745,7 +811,7 @@ function RegularsTab({ regulars, setRegulars, history, dismissedSuggestions, set
         </div>
       )}
 
-      <button onClick={() => { setEditingItem(null); setShowForm(true); }}
+      <button type="button" onClick={() => { setEditingItem(null); setShowForm(true); }}
         className="w-full px-4 py-3 bg-emerald-600 text-white rounded-xl font-semibold text-sm mb-4">
         + Nieuw vast product
       </button>
@@ -779,10 +845,10 @@ function RegularsTab({ regulars, setRegulars, history, dismissedSuggestions, set
                     <div className="text-[11px] text-slate-400 mt-0.5">Nog {daysUntilDue} {daysUntilDue === 1 ? 'dag' : 'dagen'}</div>
                   )}
                 </div>
-                <button onClick={() => editItem(item)}
-                  className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 active:bg-slate-100 text-xs">✏️</button>
-                <button onClick={() => deleteItem(item.id)}
-                  className="w-8 h-8 flex items-center justify-center rounded-lg text-red-400 active:bg-slate-100 text-xs">🗑️</button>
+                <button type="button" onClick={() => editItem(item)} aria-label={`${item.name} bewerken`}
+                  className="tap-target flex items-center justify-center rounded-lg text-slate-400 active:bg-slate-100 text-xs">✏️</button>
+                <button type="button" onClick={() => deleteItem(item.id)} aria-label={`${item.name} verwijderen`}
+                  className="tap-target flex items-center justify-center rounded-lg text-red-400 active:bg-slate-100 text-xs">🗑️</button>
               </div>
             );
           })}
@@ -804,6 +870,7 @@ function RegularsTab({ regulars, setRegulars, history, dismissedSuggestions, set
 
 function RegularFormModal({ item, onSave, onClose }) {
   const [name, setName] = useState(item?.name || '');
+  const nameInputRef = useRef(null);
   const [amount, setAmount] = useState(item?.amount?.toString() || '');
   const [unit, setUnit] = useState(item?.unit || 'stuks');
   const [frequency, setFrequency] = useState(item?.frequency || 'weekly');
@@ -815,25 +882,25 @@ function RegularFormModal({ item, onSave, onClose }) {
   }
 
   return (
-    <Modal title={item ? 'Product bewerken' : 'Nieuw vast product'} onClose={onClose}>
+    <Modal title={item ? 'Product bewerken' : 'Nieuw vast product'} initialFocusRef={nameInputRef} onClose={onClose}>
       <div className="space-y-3 mb-4">
         <div>
           <label className="text-xs font-semibold text-slate-500 block mb-1">Product</label>
-          <input type="text" value={name} onChange={(e) => setName(e.target.value)}
+          <input ref={nameInputRef} type="text" value={name} onChange={(e) => setName(e.target.value)}
             placeholder="bijv. Halfvolle melk"
-            className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm" />
+            className="min-h-11 w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm" />
         </div>
         <div className="flex gap-2">
           <div className="w-24">
             <label className="text-xs font-semibold text-slate-500 block mb-1">Aantal</label>
             <input type="number" value={amount} onChange={(e) => setAmount(e.target.value)}
               placeholder="6" step="0.1" min="0"
-              className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm" />
+              className="min-h-11 w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm" />
           </div>
           <div className="flex-1">
             <label className="text-xs font-semibold text-slate-500 block mb-1">Eenheid</label>
             <select value={unit} onChange={(e) => setUnit(e.target.value)}
-              className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm">
+              className="min-h-11 w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm">
               {UNIT_OPTIONS.map(u => <option key={u} value={u}>{u || '(geen eenheid)'}</option>)}
             </select>
           </div>
@@ -842,8 +909,8 @@ function RegularFormModal({ item, onSave, onClose }) {
           <label className="text-xs font-semibold text-slate-500 block mb-1">Hoe vaak</label>
           <div className="flex gap-2">
             {FREQUENCY_OPTIONS.map(opt => (
-              <button key={opt.value} onClick={() => setFrequency(opt.value)}
-                className={`flex-1 px-3 py-2 rounded-xl text-xs font-semibold border ${frequency === opt.value ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-50 text-slate-600 border-slate-200'}`}>
+              <button type="button" key={opt.value} onClick={() => setFrequency(opt.value)}
+                className={`tap-target flex-1 px-3 rounded-xl text-xs font-semibold border ${frequency === opt.value ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-50 text-slate-600 border-slate-200'}`}>
                 {opt.label}
               </button>
             ))}
@@ -852,13 +919,13 @@ function RegularFormModal({ item, onSave, onClose }) {
         <div>
           <label className="text-xs font-semibold text-slate-500 block mb-1">Categorie</label>
           <select value={category} onChange={(e) => setCategory(e.target.value)}
-            className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm">
+            className="min-h-11 w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm">
             {CATEGORY_OPTIONS.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
         </div>
       </div>
-      <button onClick={handleSave}
-        className="w-full px-4 py-2.5 bg-emerald-600 text-white rounded-xl font-semibold text-sm">
+      <button type="button" onClick={handleSave}
+        className="tap-target w-full px-4 bg-emerald-600 text-white rounded-xl font-semibold text-sm">
         Opslaan
       </button>
     </Modal>
@@ -875,15 +942,18 @@ function FrequentTab({ history, list, setList }) {
   );
 
   function addToList(item) {
-    setList(prev => [...prev, {
-      id: genId(),
-      name: item.name,
-      amount: item.lastAmount || '',
-      unit: item.lastUnit || '',
-      category: item.category || 'Overig',
-      checked: false,
-      source: 'frequent',
-    }]);
+    setList(prev => {
+      if (prev.some(listItem => listItem.name.toLowerCase() === item.name.toLowerCase())) return prev;
+      return [...prev, {
+        id: genId(),
+        name: item.name,
+        amount: item.lastAmount || '',
+        unit: item.lastUnit || '',
+        category: item.category || 'Overig',
+        checked: false,
+        source: 'frequent',
+      }];
+    });
   }
 
   const listNames = useMemo(() => new Set(list.map(i => i.name.toLowerCase())), [list]);
@@ -905,7 +975,9 @@ function FrequentTab({ history, list, setList }) {
           {sorted.map((item, i) => {
             const alreadyInList = listNames.has(item.name.toLowerCase());
             return (
-              <div key={i} className="flex items-center gap-3 px-4 py-2.5 bg-white border border-slate-200 rounded-xl">
+              <button key={i} type="button" disabled={alreadyInList} onClick={() => addToList(item)}
+                aria-label={alreadyInList ? `${item.name} staat al op de lijst` : `${item.name} toevoegen aan de lijst`}
+                className={`w-full min-h-14 flex items-center gap-3 px-4 py-2.5 border rounded-xl text-left ${alreadyInList ? 'bg-slate-50 border-slate-200 cursor-default' : 'bg-white border-slate-200 active:bg-emerald-50 active:border-emerald-200'}`}>
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-medium">{item.name}</div>
                   <div className="text-[11px] text-slate-400">
@@ -916,10 +988,10 @@ function FrequentTab({ history, list, setList }) {
                 {alreadyInList ? (
                   <span className="text-[11px] text-emerald-600 font-semibold shrink-0">Op lijst</span>
                 ) : (
-                  <button onClick={() => addToList(item)}
-                    className="w-9 h-9 flex items-center justify-center bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-600 font-bold shrink-0">+</button>
+                  <span aria-hidden="true"
+                    className="tap-target flex items-center justify-center bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-600 font-bold shrink-0">+</span>
                 )}
-              </div>
+              </button>
             );
           })}
         </div>
@@ -932,6 +1004,8 @@ function FrequentTab({ history, list, setList }) {
 
 function App() {
   const [tab, setTab] = useState('list');
+  const mainContentRef = useRef(null);
+  const hasMountedRef = useRef(false);
   const [list, setList] = useState(() => safeGet('dv_list', []));
   const [recipes, setRecipes] = useState(() => safeGet('dv_recipes', []));
   const [regulars, setRegulars] = useState(() => safeGet('dv_regulars', []));
@@ -944,6 +1018,16 @@ function App() {
   useEffect(() => { safeSet('dv_regulars', regulars); }, [regulars]);
   useEffect(() => { safeSet('dv_history', history); }, [history]);
   useEffect(() => { safeSet('dv_dismissed', dismissedSuggestions); }, [dismissedSuggestions]);
+
+  useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      return;
+    }
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    const frame = requestAnimationFrame(() => mainContentRef.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [tab]);
 
   // Track purchase history when items are completed
   function handleComplete(completedItems) {
@@ -993,6 +1077,17 @@ function App() {
     { key: 'frequent', label: 'Veelgekocht', icon: '📊' },
   ];
 
+  function selectTab(nextTab) {
+    if (nextTab === tab) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      mainContentRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    setTab(nextTab);
+  }
+
+  const activeTabLabel = tabs.find(t => t.key === tab)?.label || 'Inhoud';
+
   return (
     <div className="min-h-screen bg-gradient-to-b from-slate-50 to-slate-100 pb-20">
       <div className="max-w-xl mx-auto px-3 pt-4">
@@ -1000,18 +1095,20 @@ function App() {
           <h1 className="text-xl font-black text-slate-900 leading-tight">Boodschappen</h1>
         </header>
 
-        {tab === 'list' && <ShoppingListTab list={list} setList={setList} onComplete={handleComplete} recipes={recipes} regulars={regulars} />}
-        {tab === 'recipes' && <RecipesTab recipes={recipes} setRecipes={setRecipes} />}
-        {tab === 'regulars' && <RegularsTab regulars={regulars} setRegulars={setRegulars} history={history} dismissedSuggestions={dismissedSuggestions} setDismissedSuggestions={setDismissedSuggestions} />}
-        {tab === 'frequent' && <FrequentTab history={history} list={list} setList={setList} />}
+        <main ref={mainContentRef} tabIndex="-1" aria-label={activeTabLabel} className="outline-none">
+          {tab === 'list' && <ShoppingListTab list={list} setList={setList} onComplete={handleComplete} recipes={recipes} regulars={regulars} />}
+          {tab === 'recipes' && <RecipesTab recipes={recipes} setRecipes={setRecipes} />}
+          {tab === 'regulars' && <RegularsTab regulars={regulars} setRegulars={setRegulars} history={history} dismissedSuggestions={dismissedSuggestions} setDismissedSuggestions={setDismissedSuggestions} />}
+          {tab === 'frequent' && <FrequentTab history={history} list={list} setList={setList} />}
+        </main>
       </div>
 
       {/* Tab bar */}
       <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 z-40">
         <div className="max-w-xl mx-auto flex">
           {tabs.map(t => (
-            <button key={t.key} onClick={() => setTab(t.key)}
-              className={`flex-1 flex flex-col items-center py-2 pt-2.5 relative ${tab === t.key ? 'text-emerald-600' : 'text-slate-400'}`}>
+            <button key={t.key} type="button" onClick={() => selectTab(t.key)} aria-current={tab === t.key ? 'page' : undefined}
+              className={`min-h-14 flex-1 flex flex-col items-center justify-center py-2 relative ${tab === t.key ? 'text-emerald-600' : 'text-slate-400'}`}>
               <span className="text-lg leading-none relative">
                 {t.icon}
                 {t.badge > 0 && (
