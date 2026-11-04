@@ -109,6 +109,40 @@ function safeSet(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {}
 }
 
+function dateKey(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function dateFromKey(value) {
+  const [year, month, day] = value.split('-').map(Number);
+  return new Date(year, month - 1, day, 12);
+}
+
+function shiftDateKey(value, days) {
+  const date = dateFromKey(value);
+  date.setDate(date.getDate() + days);
+  return dateKey(date);
+}
+
+function formatPlanningDate(value) {
+  if (!value) return '';
+  const formatted = new Intl.DateTimeFormat('nl-NL', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  }).format(dateFromKey(value));
+  return formatted.charAt(0).toUpperCase() + formatted.slice(1);
+}
+
+function suggestedPlanningDate(plans) {
+  const tomorrow = shiftDateKey(dateKey(), 1);
+  const futureDates = plans.map(plan => plan.date).filter(date => date && date >= dateKey()).sort();
+  return futureDates.length ? shiftDateKey(futureDates[futureDates.length - 1], 1) : tomorrow;
+}
+
 // --- Modal ---
 
 function Modal({ children, onClose, title, resetKey = title, initialFocusRef }) {
@@ -357,36 +391,6 @@ function ShoppingListTab({ list, setList, onComplete, recipes, regulars }) {
 
 function AddFromRecipeModal({ recipes, onAdd, onClose }) {
   const [selectedRecipe, setSelectedRecipe] = useState(null);
-  const [persons, setPersons] = useState(4);
-  const [ingredientSelection, setIngredientSelection] = useState({});
-
-  function selectRecipe(recipe) {
-    setSelectedRecipe(recipe);
-    // All ingredients selected by default
-    const sel = {};
-    recipe.ingredients.forEach((ing, i) => { sel[i] = true; });
-    setIngredientSelection(sel);
-  }
-
-  function toggleIngredient(index) {
-    setIngredientSelection(prev => ({ ...prev, [index]: !prev[index] }));
-  }
-
-  function addToList() {
-    if (!selectedRecipe) return;
-    const items = selectedRecipe.ingredients
-      .filter((_, i) => ingredientSelection[i])
-      .map(ing => ({
-        id: genId(),
-        name: ing.name,
-        amount: ing.perPerson ? Math.ceil(ing.amount * persons * 10) / 10 : ing.amount,
-        unit: ing.unit,
-        category: ing.category || 'Overig',
-        checked: false,
-        source: 'recipe',
-      }));
-    onAdd(items);
-  }
 
   if (!selectedRecipe) {
     return (
@@ -398,7 +402,7 @@ function AddFromRecipeModal({ recipes, onAdd, onClose }) {
         ) : (
           <div className="space-y-2">
             {recipes.map(recipe => (
-              <button key={recipe.id} type="button" onClick={() => selectRecipe(recipe)}
+              <button key={recipe.id} type="button" onClick={() => setSelectedRecipe(recipe)}
                 className="w-full text-left px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl active:bg-slate-100">
                 <div className="font-semibold text-sm">{recipe.name}</div>
                 <div className="text-xs text-slate-500">{recipe.ingredients.length} ingrediënten</div>
@@ -411,7 +415,39 @@ function AddFromRecipeModal({ recipes, onAdd, onClose }) {
   }
 
   return (
-    <Modal title={selectedRecipe.name} resetKey={`recipe-${selectedRecipe.id}`} onClose={onClose}>
+    <RecipeIngredientsModal recipe={selectedRecipe} onAdd={onAdd} onBack={() => setSelectedRecipe(null)} onClose={onClose} />
+  );
+}
+
+function RecipeIngredientsModal({ recipe, initialPersons = 4, onAdd, onBack, onClose }) {
+  const [persons, setPersons] = useState(initialPersons);
+  const [ingredientSelection, setIngredientSelection] = useState(() => {
+    const selection = {};
+    recipe.ingredients.forEach((_, index) => { selection[index] = true; });
+    return selection;
+  });
+
+  function toggleIngredient(index) {
+    setIngredientSelection(prev => ({ ...prev, [index]: !prev[index] }));
+  }
+
+  function addToList() {
+    const items = recipe.ingredients
+      .filter((_, index) => ingredientSelection[index])
+      .map(ingredient => ({
+        id: genId(),
+        name: ingredient.name,
+        amount: ingredient.perPerson ? Math.ceil(ingredient.amount * persons * 10) / 10 : ingredient.amount,
+        unit: ingredient.unit,
+        category: ingredient.category || 'Overig',
+        checked: false,
+        source: 'recipe',
+      }));
+    onAdd(items);
+  }
+
+  return (
+    <Modal title={recipe.name} resetKey={`ingredients-${recipe.id}`} onClose={onClose}>
       <div className="mb-4">
         <label className="text-xs font-semibold text-slate-500 block mb-1">Aantal personen</label>
         <div className="flex items-center gap-3">
@@ -425,7 +461,7 @@ function AddFromRecipeModal({ recipes, onAdd, onClose }) {
 
       <div className="text-xs font-semibold text-slate-500 mb-2">Vink uit wat je al in huis hebt:</div>
       <div className="space-y-1 mb-4">
-        {selectedRecipe.ingredients.map((ing, i) => {
+        {recipe.ingredients.map((ing, i) => {
           const amount = ing.perPerson ? Math.ceil(ing.amount * persons * 10) / 10 : ing.amount;
           return (
             <label key={i} className={`flex items-center gap-2 px-3 py-2 rounded-xl border cursor-pointer min-h-12 ${ingredientSelection[i] ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-100'}`}>
@@ -443,8 +479,10 @@ function AddFromRecipeModal({ recipes, onAdd, onClose }) {
       </div>
 
       <div className="flex gap-2">
-        <button type="button" onClick={() => setSelectedRecipe(null)}
-          className="tap-target px-4 bg-slate-100 rounded-xl font-semibold text-sm">Terug</button>
+        {onBack && (
+          <button type="button" onClick={onBack}
+            className="tap-target px-4 bg-slate-100 rounded-xl font-semibold text-sm">Terug</button>
+        )}
         <button type="button" onClick={addToList} disabled={!Object.values(ingredientSelection).some(Boolean)}
           className="tap-target flex-1 px-4 bg-emerald-600 text-white rounded-xl font-semibold text-sm disabled:opacity-40 disabled:cursor-not-allowed">
           Voeg {Object.values(ingredientSelection).filter(Boolean).length} items toe
@@ -528,9 +566,265 @@ function AddRegularsModal({ regulars, currentList, onAdd, onClose }) {
   );
 }
 
+// --- Planning ---
+
+function PlanMealModal({ recipes, plans, initialRecipe, editingPlan, onSave, onClose }) {
+  const savedRecipe = editingPlan?.recipeSnapshot;
+  const startingRecipe = initialRecipe || savedRecipe || recipes.find(recipe => recipe.id === editingPlan?.recipeId) || null;
+  const [sourceType, setSourceType] = useState(editingPlan?.sourceType || (startingRecipe || recipes.length ? 'recipe' : 'custom'));
+  const [selectedRecipeId, setSelectedRecipeId] = useState(startingRecipe?.id || recipes[0]?.id || '');
+  const [customName, setCustomName] = useState(editingPlan?.sourceType === 'custom' ? editingPlan.name : '');
+  const [date, setDate] = useState(editingPlan?.date || suggestedPlanningDate(plans));
+  const [persons, setPersons] = useState(editingPlan?.persons || 4);
+  const customNameRef = useRef(null);
+
+  const availableRecipes = useMemo(() => {
+    if (savedRecipe) return [savedRecipe, ...recipes.filter(recipe => recipe.id !== savedRecipe.id)];
+    return recipes;
+  }, [recipes, savedRecipe]);
+  const selectedRecipe = availableRecipes.find(recipe => recipe.id === selectedRecipeId);
+
+  function save() {
+    if (!date) return;
+    if (sourceType === 'custom') {
+      if (!customName.trim()) return;
+      onSave({ date, name: customName.trim(), sourceType: 'custom' });
+      return;
+    }
+    if (!selectedRecipe) return;
+    onSave({
+      date,
+      name: selectedRecipe.name,
+      sourceType: 'recipe',
+      recipeId: selectedRecipe.id,
+      persons,
+      recipeSnapshot: {
+        id: selectedRecipe.id,
+        name: selectedRecipe.name,
+        ingredients: selectedRecipe.ingredients.map(ingredient => ({ ...ingredient })),
+      },
+    });
+  }
+
+  const canSave = date && (sourceType === 'custom' ? customName.trim() : selectedRecipe);
+
+  return (
+    <Modal
+      title={editingPlan ? 'Planning aanpassen' : 'Gerecht inplannen'}
+      initialFocusRef={sourceType === 'custom' ? customNameRef : undefined}
+      resetKey={`plan-${sourceType}`}
+      onClose={onClose}>
+      <div className="mb-4">
+        <label className="text-xs font-semibold text-slate-500 block mb-1">Dag</label>
+        <input type="date" value={date} onChange={(event) => setDate(event.target.value)}
+          className="min-h-11 w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm" />
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 mb-4" role="group" aria-label="Soort gerecht">
+        <button type="button" onClick={() => setSourceType('recipe')}
+          className={`tap-target px-3 rounded-xl border text-sm font-semibold ${sourceType === 'recipe' ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-slate-200 text-slate-600'}`}>
+          Uit recepten
+        </button>
+        <button type="button" onClick={() => setSourceType('custom')}
+          className={`tap-target px-3 rounded-xl border text-sm font-semibold ${sourceType === 'custom' ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-slate-200 text-slate-600'}`}>
+          Zelf invoeren
+        </button>
+      </div>
+
+      {sourceType === 'recipe' ? (
+        <>
+          {availableRecipes.length === 0 ? (
+            <div className="px-4 py-5 mb-4 bg-slate-50 border border-slate-200 rounded-xl text-center text-sm text-slate-500">
+              Je hebt nog geen recepten. Kies ‘Zelf invoeren’ of maak eerst een recept.
+            </div>
+          ) : (
+            <div className="space-y-2 mb-4" role="radiogroup" aria-label="Kies een recept">
+              {availableRecipes.map(recipe => (
+                <button key={recipe.id} type="button" role="radio" aria-checked={selectedRecipeId === recipe.id}
+                  onClick={() => setSelectedRecipeId(recipe.id)}
+                  className={`w-full min-h-14 text-left px-4 py-3 border rounded-xl ${selectedRecipeId === recipe.id ? 'bg-emerald-50 border-emerald-400' : 'bg-white border-slate-200'}`}>
+                  <div className="flex items-center gap-3">
+                    <span className={`w-4 h-4 rounded-full border-2 shrink-0 ${selectedRecipeId === recipe.id ? 'border-emerald-600 bg-emerald-600 ring-2 ring-white ring-inset' : 'border-slate-300'}`}></span>
+                    <span className="flex-1 min-w-0">
+                      <span className="block font-semibold text-sm">{recipe.name}</span>
+                      <span className="block text-xs text-slate-400">{recipe.ingredients.length} ingrediënten</span>
+                    </span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {selectedRecipe && (
+            <div className="mb-4">
+              <label className="text-xs font-semibold text-slate-500 block mb-1">Aantal personen</label>
+              <div className="flex items-center gap-3">
+                <button type="button" onClick={() => setPersons(value => Math.max(1, value - 1))} aria-label="Eén persoon minder"
+                  className="tap-target flex items-center justify-center bg-slate-100 rounded-xl font-bold text-lg">-</button>
+                <span className="text-2xl font-bold w-12 text-center">{persons}</span>
+                <button type="button" onClick={() => setPersons(value => value + 1)} aria-label="Eén persoon meer"
+                  className="tap-target flex items-center justify-center bg-slate-100 rounded-xl font-bold text-lg">+</button>
+              </div>
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="mb-4">
+          <label className="text-xs font-semibold text-slate-500 block mb-1">Wat eten jullie?</label>
+          <input ref={customNameRef} type="text" value={customName} onChange={(event) => setCustomName(event.target.value)}
+            onKeyDown={(event) => event.key === 'Enter' && canSave && save()}
+            placeholder="bijv. Frietjes of recept uit een kookboek"
+            className="min-h-11 w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm" />
+          <p className="text-[11px] text-slate-400 mt-1.5">Dit hoeft geen recept in de app te worden.</p>
+        </div>
+      )}
+
+      <button type="button" onClick={save} disabled={!canSave}
+        className="tap-target w-full px-4 bg-emerald-600 text-white rounded-xl font-semibold text-sm disabled:opacity-40 disabled:cursor-not-allowed">
+        {editingPlan ? 'Wijzigingen opslaan' : 'Inplannen'}
+      </button>
+    </Modal>
+  );
+}
+
+function PlanningTab({ plans, setPlans, recipes, setList, onNewPlan, onEditPlan }) {
+  const [ingredientsPlan, setIngredientsPlan] = useState(null);
+  const today = dateKey();
+  const upcoming = useMemo(() => [...plans]
+    .filter(plan => plan.date >= today)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id), [plans, today]);
+  const past = useMemo(() => [...plans]
+    .filter(plan => plan.date < today)
+    .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id), [plans, today]);
+
+  function effectiveRecipe(plan) {
+    return plan.recipeSnapshot || recipes.find(recipe => recipe.id === plan.recipeId);
+  }
+
+  function removePlan(plan) {
+    if (!window.confirm(`‘${plan.name}’ uit de planning verwijderen?`)) return;
+    setPlans(current => current.filter(item => item.id !== plan.id));
+  }
+
+  function addIngredients(items) {
+    if (!ingredientsPlan) return;
+    setList(current => [...current, ...items]);
+    setPlans(current => current.map(plan => plan.id === ingredientsPlan.id
+      ? { ...plan, shoppingAddedAt: new Date().toISOString() }
+      : plan));
+    setIngredientsPlan(null);
+  }
+
+  function renderGroups(items, muted = false) {
+    const groups = items.reduce((result, plan) => {
+      if (!result[plan.date]) result[plan.date] = [];
+      result[plan.date].push(plan);
+      return result;
+    }, {});
+
+    return Object.entries(groups).map(([date, dayPlans]) => (
+      <section key={date} className="mb-4" aria-labelledby={`planning-${date}`}>
+        <div className="flex items-center gap-2 px-1 mb-1.5">
+          <h3 id={`planning-${date}`} className={`text-xs font-bold ${date === today ? 'text-emerald-700' : 'text-slate-500'}`}>
+            {formatPlanningDate(date)}
+          </h3>
+          {date === today && <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-full text-[10px] font-bold">Vandaag</span>}
+        </div>
+        <div className="space-y-2">
+          {dayPlans.map(plan => {
+            const recipe = plan.sourceType === 'recipe' ? effectiveRecipe(plan) : null;
+            return (
+              <article key={plan.id} className={`bg-white border border-slate-200 rounded-xl overflow-hidden ${muted ? 'opacity-70' : ''}`}>
+                <div className="flex items-start gap-3 px-4 pt-3 pb-2">
+                  <div className={`w-9 h-9 flex items-center justify-center rounded-xl shrink-0 ${plan.sourceType === 'recipe' ? 'bg-amber-50' : 'bg-sky-50'}`} aria-hidden="true">
+                    {plan.sourceType === 'recipe' ? '🍳' : '✏️'}
+                  </div>
+                  <div className="flex-1 min-w-0 pt-0.5">
+                    <div className="font-semibold text-sm text-slate-800">{plan.name}</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      {plan.sourceType === 'recipe' ? `Recept · ${plan.persons || 4} personen` : 'Zelf ingevoerd'}
+                    </div>
+                  </div>
+                  <button type="button" onClick={() => onEditPlan(plan)} aria-label={`${plan.name} aanpassen`}
+                    className="tap-target flex items-center justify-center rounded-lg text-slate-400 active:bg-slate-100 text-xs">✏️</button>
+                  <button type="button" onClick={() => removePlan(plan)} aria-label={`${plan.name} uit planning verwijderen`}
+                    className="tap-target flex items-center justify-center rounded-lg text-red-400 active:bg-slate-100 text-xs">🗑️</button>
+                </div>
+                {recipe?.ingredients?.length > 0 && (
+                  <div className="px-4 pb-3">
+                    <button type="button" onClick={() => setIngredientsPlan(plan)}
+                      className="tap-target w-full px-3 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl text-xs font-semibold">
+                      {plan.shoppingAddedAt ? 'Ingrediënten nogmaals op lijst' : 'Ingrediënten op boodschappenlijst'}
+                    </button>
+                    {plan.shoppingAddedAt && (
+                      <div className="text-center text-[10px] text-slate-400 mt-1.5">Al eerder aan de lijst toegevoegd</div>
+                    )}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      </section>
+    ));
+  }
+
+  const ingredientsRecipe = ingredientsPlan ? effectiveRecipe(ingredientsPlan) : null;
+
+  return (
+    <div className="pb-4">
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 mb-4">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 flex items-center justify-center bg-emerald-50 rounded-xl text-xl shrink-0">📅</div>
+          <div className="flex-1">
+            <h2 className="font-bold text-sm text-slate-800">Plan alleen de dagen die je nodig hebt</h2>
+            <p className="text-xs text-slate-500 mt-1 leading-relaxed">Geen weeknummer of vaste periode. Begin bijvoorbeeld op vrijdag en vul later gewoon nieuwe dagen aan.</p>
+          </div>
+        </div>
+      </div>
+
+      <button type="button" onClick={onNewPlan}
+        className="tap-target w-full px-4 bg-emerald-600 text-white rounded-xl font-semibold text-sm mb-5">
+        + Gerecht inplannen
+      </button>
+
+      {upcoming.length === 0 ? (
+        <div className="text-center py-10 text-slate-400">
+          <div className="text-4xl mb-2">🍽️</div>
+          <div className="text-sm">Nog niets gepland</div>
+          <div className="text-xs mt-1">Kies een recept of voer zelf een gerecht in</div>
+        </div>
+      ) : (
+        <div>
+          <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide px-1 mb-2">Komende dagen</div>
+          {renderGroups(upcoming)}
+        </div>
+      )}
+
+      {past.length > 0 && (
+        <details className="mt-5">
+          <summary className="tap-target flex items-center px-1 text-xs font-semibold text-slate-400 cursor-pointer">
+            Eerdere planning ({past.length})
+          </summary>
+          <div className="mt-2">{renderGroups(past, true)}</div>
+        </details>
+      )}
+
+      {ingredientsPlan && ingredientsRecipe && (
+        <RecipeIngredientsModal
+          recipe={ingredientsRecipe}
+          initialPersons={ingredientsPlan.persons || 4}
+          onAdd={addIngredients}
+          onClose={() => setIngredientsPlan(null)}
+        />
+      )}
+    </div>
+  );
+}
+
 // --- Recepten Tab ---
 
-function RecipesTab({ recipes, setRecipes }) {
+function RecipesTab({ recipes, setRecipes, onPlanRecipe }) {
   const [showForm, setShowForm] = useState(false);
   const [editingRecipe, setEditingRecipe] = useState(null);
 
@@ -587,6 +881,12 @@ function RecipesTab({ recipes, setRecipes }) {
                     {ing.name}
                   </span>
                 ))}
+              </div>
+              <div className="px-4 pb-3">
+                <button type="button" onClick={() => onPlanRecipe(recipe)}
+                  className="tap-target w-full px-3 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl text-xs font-semibold">
+                  + Inplannen
+                </button>
               </div>
             </div>
           ))}
@@ -1008,13 +1308,16 @@ function App() {
   const hasMountedRef = useRef(false);
   const [list, setList] = useState(() => safeGet('dv_list', []));
   const [recipes, setRecipes] = useState(() => safeGet('dv_recipes', []));
+  const [plans, setPlans] = useState(() => safeGet('dv_planning', []));
   const [regulars, setRegulars] = useState(() => safeGet('dv_regulars', []));
   const [history, setHistory] = useState(() => safeGet('dv_history', []));
   const [dismissedSuggestions, setDismissedSuggestions] = useState(() => safeGet('dv_dismissed', []));
+  const [planDialog, setPlanDialog] = useState(null);
 
   // Persist state
   useEffect(() => { safeSet('dv_list', list); }, [list]);
   useEffect(() => { safeSet('dv_recipes', recipes); }, [recipes]);
+  useEffect(() => { safeSet('dv_planning', plans); }, [plans]);
   useEffect(() => { safeSet('dv_regulars', regulars); }, [regulars]);
   useEffect(() => { safeSet('dv_history', history); }, [history]);
   useEffect(() => { safeSet('dv_dismissed', dismissedSuggestions); }, [dismissedSuggestions]);
@@ -1067,8 +1370,25 @@ function App() {
     }));
   }
 
+  function savePlan(planData) {
+    if (planDialog?.editingPlan) {
+      const previous = planDialog.editingPlan;
+      const keepShoppingStatus = planData.sourceType === 'recipe' && previous.recipeId === planData.recipeId;
+      setPlans(current => current.map(plan => plan.id === previous.id ? {
+        id: previous.id,
+        ...planData,
+        ...(keepShoppingStatus && previous.shoppingAddedAt ? { shoppingAddedAt: previous.shoppingAddedAt } : {}),
+      } : plan));
+    } else {
+      setPlans(current => [...current, { id: genId(), ...planData }]);
+    }
+    if (planDialog?.initialRecipe) setTab('planning');
+    setPlanDialog(null);
+  }
+
   const tabs = [
     { key: 'list', label: 'Lijst', icon: '🛒', badge: list.filter(i => !i.checked).length },
+    { key: 'planning', label: 'Planning', icon: '📅' },
     { key: 'recipes', label: 'Recepten', icon: '🍳' },
     { key: 'regulars', label: 'Vast', icon: '🔄', badge: regulars.filter(r => {
       const days = r.lastAdded ? (Date.now() - new Date(r.lastAdded).getTime()) / (1000*60*60*24) : Infinity;
@@ -1097,7 +1417,10 @@ function App() {
 
         <main ref={mainContentRef} tabIndex="-1" aria-label={activeTabLabel} className="outline-none">
           {tab === 'list' && <ShoppingListTab list={list} setList={setList} onComplete={handleComplete} recipes={recipes} regulars={regulars} />}
-          {tab === 'recipes' && <RecipesTab recipes={recipes} setRecipes={setRecipes} />}
+          {tab === 'planning' && <PlanningTab plans={plans} setPlans={setPlans} recipes={recipes} setList={setList}
+            onNewPlan={() => setPlanDialog({})} onEditPlan={(plan) => setPlanDialog({ editingPlan: plan })} />}
+          {tab === 'recipes' && <RecipesTab recipes={recipes} setRecipes={setRecipes}
+            onPlanRecipe={(recipe) => setPlanDialog({ initialRecipe: recipe })} />}
           {tab === 'regulars' && <RegularsTab regulars={regulars} setRegulars={setRegulars} history={history} dismissedSuggestions={dismissedSuggestions} setDismissedSuggestions={setDismissedSuggestions} />}
           {tab === 'frequent' && <FrequentTab history={history} list={list} setList={setList} />}
         </main>
@@ -1123,6 +1446,17 @@ function App() {
           ))}
         </div>
       </nav>
+
+      {planDialog && (
+        <PlanMealModal
+          recipes={recipes}
+          plans={plans}
+          initialRecipe={planDialog.initialRecipe}
+          editingPlan={planDialog.editingPlan}
+          onSave={savePlan}
+          onClose={() => setPlanDialog(null)}
+        />
+      )}
     </div>
   );
 }
